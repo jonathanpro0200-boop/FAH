@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Harada Mandala Chart</title>
+<script type="application/json" id="harada-save-data">{"chartIndex":[{"id":"cmsb4rll6gnmgx","name":"My First Chart"},{"id":"cmsbx48ujv3sx2","name":"Chart 2"},{"id":"cmsbx49m8dj1tf","name":"Chart 3"},{"id":"cmsbx4a29mgz5i","name":"Chart 4"},{"id":"cmsbx4aci82dhc","name":"Chart 5"}],"charts":{"cmsb4rll6gnmgx":{"1-4":"test","3-4":"test","4-1":"test","4-3":"test","4-4":"test"},"cmsbx48ujv3sx2":{},"cmsbx49m8dj1tf":{},"cmsbx4a29mgz5i":{},"cmsbx4aci82dhc":{}},"savedAt":"2026-08-08T07:33:59.464Z"}</script>
+<style>
+  :root{
+    --void:#06060a;
+    --panel:#101019;
+    --panel-2:#14141f;
+    --line:rgba(255,255,255,.07);
+    --line-strong:rgba(255,255,255,.16);
+    --text:#eef0f6;
+    --text-dim:#8b8da3;
+    --accent:#8f8ff2;
+    --stage-size: min(82vw, 76vh);
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  @supports (height: 100dvh){
+    :root{ --stage-size: min(82vw, 76dvh); }
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;margin:0; overscroll-behavior:none;}
+  body{
+    background:var(--void);
+    color:var(--text);
+    font-family:var(--sans);
+    overflow:hidden;
+    position:relative;
+    -webkit-font-smoothing:antialiased;
+    -webkit-text-size-adjust:100%;
+  }
+  button{font-family:inherit;}
+
+  /* ---------- particle backdrop ---------- */
+  #particles{
+    position:fixed; inset:0; z-index:0; pointer-events:none; display:block;
+  }
+
+  /* ---------- boot fade ---------- */
+  .scene{
+    position:fixed; inset:0; z-index:1; perspective:1400px;
+    animation: bootIn .9s cubic-bezier(.2,.8,.2,1) both;
+  }
+  @keyframes bootIn{ from{opacity:0; transform:scale(.94);} to{opacity:1; transform:scale(1);} }
+
+  .viewport{
+    width:100%; height:100%;
+    display:flex; align-items:center; justify-content:center;
+    transform-style:preserve-3d;
+  }
+
+  /* ---------- 9x9 stage ---------- */
+  .stage{
+    width:var(--stage-size); aspect-ratio:1/1;
+    display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
+    gap:5px; background:var(--line-strong);
+    border-radius:18px; overflow:hidden;
+    box-shadow:0 40px 90px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04);
+    transition: transform .85s cubic-bezier(.65,0,.35,1);
+  }
+  .block{
+    display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
+    gap:2px; background:rgba(255,255,255,.05);
+  }
+  .block.unfocused{ filter:blur(3.5px) brightness(.42) saturate(.75); transition:filter .75s cubic-bezier(.65,0,.35,1); }
+  .block.focused{ filter:none; }
+
+  .cell{
+    position:relative;
+    background:var(--panel);
+    touch-action:manipulation;
+  }
+  .cell:hover{ filter:brightness(1.08); }
+  .cell.goal:active{ filter:brightness(1.18); }
+  .cell:focus-within{ box-shadow:0 0 0 2px rgba(255,255,255,.4) inset; border-radius:3px; }
+
+  /* Layer 1 — overview render: small, single-line, no wrap/reflow cost.
+     This is what's on screen at rest and during the camera move itself,
+     kept deliberately cheap so 81 cells never cause lag while animating. */
+  .cell-text{
+    position:absolute; inset:0;
+    display:flex; align-items:center; justify-content:center;
+    padding:5px 8px;
+    font-size: clamp(8px, 1.05vw, 12.5px);
+    font-weight:500;
+    line-height:1.28;
+    text-align:center;
+    outline:none;
+    color:var(--text);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    cursor:default;
+  }
+  .cell.goal .cell-text{ color:#fff; font-weight:650; text-shadow:0 1px 3px rgba(0,0,0,.4); }
+  .block.focused .cell.goal .cell-text{ padding-right:24px; }
+  .cell-text[contenteditable="true"]{ cursor:text; }
+  .cell-text:empty:before{ content:attr(data-ph); opacity:.4; font-weight:400; }
+  .cell.goal .cell-text:empty:before{ opacity:.6; }
+
+  /* Layer 2 — settled/close-range render. Once the camera arrives, the focused
+     block is physically relocated (see settleFocusedBlock() in JS) out of the
+     3x-scaled stage and into #settledLayer below, which carries NO scale transform
+     at all. That's what makes this layer genuinely crisp rather than a stretched
+     copy of layer 1: the text is laid out and rasterized at its real, final pixel
+     size — there's nothing left upscaling it. */
+  .settled-layer{
+    position:fixed; z-index:2; pointer-events:none;
+    top:50%; left:50%; width:var(--stage-size); aspect-ratio:1/1;
+    transform:translate(-50%,-50%);
+    border-radius:18px; overflow:hidden;
+  }
+  .settled-layer > .block{ width:100%; height:100%; pointer-events:auto; animation:settleIn .16s ease both; }
+  @keyframes settleIn{ from{ opacity:.7; } to{ opacity:1; } }
+  .settled-layer .cell-text{
+    white-space:normal; overflow-y:auto; overflow-x:hidden; text-overflow:clip;
+    word-break:break-word;
+    font-size:17px; line-height:1.42;
+  }
+  .settled-layer .cell.goal .cell-text{ font-size:19px; }
+  .settled-layer .cell-text::-webkit-scrollbar{ width:4px; }
+  .settled-layer .cell-text::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.2); border-radius:4px; }
+
+  .cell.goal{ cursor:pointer; }
+
+  /* goal identity gradients — deep jewel tones (a "star chart" of 8 constellations + one beacon) */
+  .sub-0{ background:linear-gradient(135deg,#c23b5a,#7d1f3d); }
+  .sub-1{ background:linear-gradient(135deg,#e08a3c,#a85a1e); }
+  .sub-2{ background:linear-gradient(135deg,#2f9e6e,#14523a); }
+  .sub-3{ background:linear-gradient(135deg,#3f6fd9,#1c3a7a); }
+  .sub-5{ background:linear-gradient(135deg,#8a5cd6,#4a2a82); }
+  .sub-6{ background:linear-gradient(135deg,#1fa6a0,#0d5652); }
+  .sub-7{ background:linear-gradient(135deg,#d9598f,#7c2c50); }
+  .sub-8{ background:linear-gradient(135deg,#4a8fd9,#22456f); }
+
+  .cell.main-goal{
+    background:linear-gradient(135deg,#ffcf7a,#ff8a3d 55%,#e0502e);
+    animation: beacon 3.2s ease-in-out infinite;
+  }
+  @keyframes beacon{
+    0%,100%{ box-shadow:0 0 0 1px rgba(255,255,255,.18) inset, 0 0 22px rgba(255,138,61,.35); }
+    50%{ box-shadow:0 0 0 1px rgba(255,255,255,.3) inset, 0 0 36px rgba(255,138,61,.6); }
+  }
+
+  .drill-btn{
+    position:absolute; top:4px; right:4px; z-index:2;
+    width:18px; height:18px; border-radius:50%; border:none;
+    display:flex; align-items:center; justify-content:center;
+    background:rgba(0,0,0,.38); color:#fff; font-size:10.5px; line-height:1;
+    cursor:pointer; opacity:.55; touch-action:manipulation;
+    transition:opacity .2s, transform .2s, background .2s;
+  }
+  .drill-btn:hover{ opacity:1; background:rgba(0,0,0,.6); transform:scale(1.18); }
+  .drill-btn:focus-visible{ outline:2px solid #fff; outline-offset:1px; }
+  /* the whole cell already zooms in on tap, so the button only earns its keep once
+     zoomed — in the plain overview it's pure clutter (and crowds tiny mobile cells) */
+  .stage:not(.zoomed) .drill-btn{ display:none; }
+  /* while zoomed, ⤢ only makes sense on the focused block itself (overview entry / ring drill-down) —
+     background copies are hidden now that edge-to-edge panning has its own control */
+  .stage.zoomed .block:not(.focused) .drill-btn{ display:none; }
+
+  /* ---------- compass — pan to the adjacent 3x3 division while zoomed ---------- */
+  .compass{ position:fixed; inset:0; z-index:5; pointer-events:none; }
+  .nav-btn{
+    position:absolute; pointer-events:none;
+    width:34px; height:34px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    background:rgba(14,14,20,.55); border:1px solid var(--line-strong); color:#fff;
+    font-size:15px; cursor:pointer; backdrop-filter:blur(6px); touch-action:manipulation;
+    opacity:0; transform:translate(-50%,-50%) scale(.8);
+    transition:opacity .3s, transform .3s, background .2s;
+  }
+  .nav-btn.show{ opacity:.85; pointer-events:auto; transform:translate(-50%,-50%) scale(1); }
+  .nav-btn.show:hover{ opacity:1; background:var(--accent); border-color:var(--accent); }
+  .nav-n { top:calc(50% - var(--stage-size)/2); left:50%; }
+  .nav-s { top:calc(50% + var(--stage-size)/2); left:50%; }
+  .nav-w { top:50%; left:calc(50% - var(--stage-size)/2); }
+  .nav-e { top:50%; left:calc(50% + var(--stage-size)/2); }
+  .nav-nw{ top:calc(50% - var(--stage-size)/2); left:calc(50% - var(--stage-size)/2); }
+  .nav-ne{ top:calc(50% - var(--stage-size)/2); left:calc(50% + var(--stage-size)/2); }
+  .nav-sw{ top:calc(50% + var(--stage-size)/2); left:calc(50% - var(--stage-size)/2); }
+  .nav-se{ top:calc(50% + var(--stage-size)/2); left:calc(50% + var(--stage-size)/2); }
+
+  /* ---------- top chrome ---------- */
+  .topbar{
+    position:fixed; top:0; left:0; right:0; z-index:5;
+    display:flex; align-items:center; gap:14px;
+    padding:calc(14px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left));
+    background:linear-gradient(to bottom, rgba(6,6,10,.92), rgba(6,6,10,0));
+    backdrop-filter:blur(6px);
+    transition: transform .3s ease, opacity .3s ease;
+  }
+  .brand{ font-family:var(--mono); font-size:12.5px; letter-spacing:.14em; white-space:nowrap; font-weight:600;}
+  .brand em{ font-style:normal; color:var(--text-dim); font-weight:400; margin-left:8px; letter-spacing:.04em; }
+  .tabs-wrap{ flex:1; overflow-x:auto; scrollbar-width:none; min-width:0; }
+  .tabs-wrap::-webkit-scrollbar{ display:none; }
+  .tabs{ display:flex; gap:6px; }
+  .tab{
+    display:flex; align-items:center; gap:7px;
+    padding:6px 10px; border-radius:8px;
+    background:rgba(255,255,255,.04); border:1px solid transparent;
+    cursor:pointer; white-space:nowrap; touch-action:manipulation;
+    font-family:var(--mono); font-size:11.5px; letter-spacing:.02em;
+    color:var(--text-dim); transition:.2s;
+  }
+  .tab:hover{ background:rgba(255,255,255,.09); color:var(--text); }
+  .tab.active{
+    background:linear-gradient(135deg, rgba(143,143,242,.28), rgba(255,138,61,.16));
+    border-color:rgba(255,255,255,.2); color:#fff;
+  }
+  .tab-close{ background:none; border:none; color:inherit; opacity:.5; font-size:14px; cursor:pointer; line-height:1; padding:0 1px; }
+  .tab-close:hover{ opacity:1; color:#ff6b6b; }
+  .tab-rename-input{
+    background:rgba(0,0,0,.45); border:1px solid var(--accent); border-radius:6px;
+    color:#fff; font-family:var(--mono); font-size:11.5px; padding:4px 7px; width:120px;
+  }
+  .toolbar-btn{
+    flex-shrink:0; background:rgba(255,255,255,.06); border:1px solid var(--line-strong);
+    color:var(--text); padding:7px 13px; border-radius:8px; touch-action:manipulation;
+    font-family:var(--mono); font-size:11.5px; letter-spacing:.03em; cursor:pointer; transition:.2s;
+  }
+  .toolbar-btn:hover{ background:var(--accent); border-color:var(--accent); color:#fff; }
+  .badge{
+    font-family:var(--mono); font-size:10px; letter-spacing:.03em; color:#ffb454;
+    background:rgba(255,159,67,.12); border:1px solid rgba(255,159,67,.32);
+    padding:4px 9px; border-radius:20px; white-space:nowrap; flex-shrink:0;
+    max-width:38vw; overflow:hidden; text-overflow:ellipsis;
+  }
+  .badge.badge-ok{
+    color:#7cfc9e; background:rgba(124,252,158,.10); border-color:rgba(124,252,158,.28);
+  }
+
+  /* ---------- confirm/alert modal (replaces native confirm()/alert()) ---------- */
+  .modal-backdrop{
+    position:fixed; inset:0; z-index:20;
+    background:rgba(4,4,8,.65); backdrop-filter:blur(4px);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+    animation:modalFade .18s ease both;
+  }
+  @keyframes modalFade{ from{ opacity:0; } to{ opacity:1; } }
+  .modal{
+    background:var(--panel-2); border:1px solid var(--line-strong); border-radius:16px;
+    padding:22px 24px; max-width:360px; width:100%;
+    box-shadow:0 30px 80px rgba(0,0,0,.6);
+    animation:modalIn .22s cubic-bezier(.2,.9,.3,1.2) both;
+  }
+  @keyframes modalIn{ from{ opacity:0; transform:scale(.94) translateY(8px); } to{ opacity:1; transform:scale(1) translateY(0); } }
+  .modal-text{ font-size:15px; font-weight:600; margin:0 0 6px; color:var(--text); line-height:1.4; }
+  .modal-subtext{ font-size:12.5px; color:var(--text-dim); margin:0 0 18px; line-height:1.45; }
+  .modal-actions{ display:flex; justify-content:flex-end; gap:10px; }
+  .modal-btn{
+    font-family:var(--mono); font-size:12px; letter-spacing:.02em;
+    padding:8px 16px; border-radius:8px; border:1px solid var(--line-strong);
+    background:rgba(255,255,255,.05); color:var(--text); cursor:pointer; touch-action:manipulation;
+    transition:.2s;
+  }
+  .modal-btn:hover{ background:rgba(255,255,255,.12); }
+  .modal-btn-danger{ background:linear-gradient(135deg,#d9455f,#96233a); border-color:transparent; color:#fff; }
+  .modal-btn-danger:hover{ filter:brightness(1.12); }
+
+  /* ---------- floating controls ---------- */
+  .back-btn{
+    position:fixed; top:64px; left:20px; z-index:5; touch-action:manipulation;
+    background:rgba(255,255,255,.06); border:1px solid var(--line-strong); color:#fff;
+    padding:8px 15px; border-radius:20px; font-family:var(--mono); font-size:12px;
+    letter-spacing:.03em; cursor:pointer; backdrop-filter:blur(6px); transition:.2s;
+  }
+  .back-btn:hover{ background:var(--accent); border-color:var(--accent); }
+  .breadcrumb{
+    position:fixed; top:64px; left:50%; transform:translateX(-50%); z-index:5;
+    font-family:var(--mono); font-size:11.5px; letter-spacing:.03em; color:var(--text-dim);
+    background:rgba(255,255,255,.05); padding:7px 16px; border-radius:20px; border:1px solid var(--line);
+    max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .hint{
+    position:fixed; left:50%; transform:translateX(-50%); z-index:5;
+    bottom:calc(20px + env(safe-area-inset-bottom));
+    font-family:var(--mono); font-size:11px; letter-spacing:.02em; color:var(--text-dim);
+    text-align:center; max-width:92vw;
+  }
+  .saved-flash{
+    position:fixed; z-index:6;
+    top:calc(16px + env(safe-area-inset-top)); right:calc(20px + env(safe-area-inset-right));
+    font-family:var(--mono); font-size:10.5px; letter-spacing:.03em; color:#7cfc9e;
+    opacity:0; transition:opacity .35s;
+  }
+  .saved-flash.show{ opacity:1; }
+
+  .hidden{ display:none !important; }
+
+  @media (max-width:640px){
+    :root{ --stage-size: min(94vw, 60vh); }
+  }
+  @supports (height: 100dvh){
+    @media (max-width:640px){
+      :root{ --stage-size: min(94vw, 60dvh); }
+    }
+  }
+  @media (max-width:640px){
+    .brand em{ display:none; }
+    .brand{ font-size:11px; }
+
+    /* topbar wraps: brand + new-chart + badge stay on row one, tabs get their own
+       full-width scrollable row two — each gets real room instead of fighting for it */
+    .topbar{ flex-wrap:wrap; gap:8px 10px; padding-left:max(14px, env(safe-area-inset-left)); padding-right:max(14px, env(safe-area-inset-right)); }
+    .tabs-wrap{ order:3; flex-basis:100%; width:100%; }
+    .toolbar-btn .btn-label{ display:none; }
+    .toolbar-btn{ padding:7px 10px; }
+    .badge{ max-width:26vw; font-size:9px; }
+
+    /* while zoomed, tuck the whole topbar away — the 3x3 you're editing gets the full screen */
+    body.zoomed .topbar{ transform:translateY(-100%); opacity:0; pointer-events:none; }
+
+    /* with the topbar gone during zoom, these can sit close to the top edge */
+    .back-btn{ top:calc(14px + env(safe-area-inset-top)); left:14px; padding:7px 13px; font-size:11px; }
+    .breadcrumb{ top:calc(14px + env(safe-area-inset-top)); max-width:46vw; padding:6px 13px; }
+
+    .nav-btn{ width:30px; height:30px; font-size:13px; }
+
+    /* overview cells are tiny on a phone (~1/9th of the frame each) — reclaim every pixel for text */
+    .cell-text{ padding:3px 4px; font-size:clamp(7px, 2.4vw, 10.5px); }
+
+    /* iOS Safari auto-zooms the page when focusing any text input under 16px — keep this clear of that */
+    .tab-rename-input{ font-size:16px; width:100px; }
+  }
+</style>
+</head>
+<body id="artifacts-component-root-html">
+
+<canvas id="particles" width="924" height="919"></canvas>
+
+<header class="topbar">
+  <div class="brand">HARADA<em>Mandala Chart</em></div>
+  <div class="tabs-wrap"><div class="tabs" id="tabs"><div class="tab active"><span class="tab-label" title="Double-click to rename">My First Chart</span><button type="button" class="tab-close" title="Delete chart">×</button></div><div class="tab"><span class="tab-label" title="Double-click to rename">Chart 2</span><button type="button" class="tab-close" title="Delete chart">×</button></div><div class="tab"><span class="tab-label" title="Double-click to rename">Chart 3</span><button type="button" class="tab-close" title="Delete chart">×</button></div><div class="tab"><span class="tab-label" title="Double-click to rename">Chart 4</span><button type="button" class="tab-close" title="Delete chart">×</button></div><div class="tab"><span class="tab-label" title="Double-click to rename">Chart 5</span><button type="button" class="tab-close" title="Delete chart">×</button></div></div></div>
+  <button class="toolbar-btn" id="saveFileBtn" type="button" aria-label="Save to file" title="Save (Ctrl/Cmd+S)">⬇<span class="btn-label"> Save</span></button>
+  <button class="toolbar-btn" id="loadFileBtn" type="button" aria-label="Load from file" title="Open a saved chart file">⬆<span class="btn-label"> Load</span></button>
+  <button class="toolbar-btn" id="newChartBtn" type="button" aria-label="New chart">+<span class="btn-label"> New chart</span></button>
+  <span class="badge hidden" id="storageBadge"></span>
+  <input type="file" id="loadFileInput" accept=".html,text/html" class="hidden">
+</header>
+
+<div class="modal-backdrop hidden" id="confirmBackdrop">
+  <div class="modal" role="alertdialog" aria-modal="true">
+    <p class="modal-text" id="confirmText"></p>
+    <p class="modal-subtext" id="confirmSubtext"></p>
+    <div class="modal-actions">
+      <button type="button" class="modal-btn" id="confirmCancelBtn">Cancel</button>
+      <button type="button" class="modal-btn" id="confirmOkBtn">OK</button>
+    </div>
+  </div>
+</div>
+
+<span class="saved-flash" id="savedFlash">✓ saved</span>
+
+<button class="back-btn hidden" id="backBtn" type="button">‹ back to overview</button>
+<div class="breadcrumb hidden" id="breadcrumb"></div>
+
+<div class="scene">
+  <div class="viewport" id="viewport" style="transform: translate3d(3.64965px, -6.94941px, 0px) rotateX(1.48916deg) rotateY(0.608274deg);">
+    <div class="stage" id="stage" style="will-change: transform; transform: translate(0%, 0%) scale(1);"><div class="block" data-block="0" style="grid-area: 1 / 1;"><div data-block="0" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="4" class="cell goal sub-0"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="0" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="0" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="0" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="1" style="grid-area: 1 / 2;"><div data-block="1" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="4" class="cell goal sub-1"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true">test</div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="1" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="1" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="1" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="2" style="grid-area: 1 / 3;"><div data-block="2" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="4" class="cell goal sub-2"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="2" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="2" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="2" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="3" style="grid-area: 2 / 1;"><div data-block="3" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="4" class="cell goal sub-3"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true">test</div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="3" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="3" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="3" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="4" style="grid-area: 2 / 2;"><div data-block="4" data-cell="0" class="cell goal sub-0"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="0" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="1" class="cell goal sub-1"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="1" data-ph="Sub-goal" role="textbox" aria-multiline="true">test</div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="2" class="cell goal sub-2"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="2" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="3" class="cell goal sub-3"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="3" data-ph="Sub-goal" role="textbox" aria-multiline="true">test</div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="4" class="cell goal main-goal"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="4" data-ph="✦ Main Goal" role="textbox" aria-multiline="true">test</div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="5" class="cell goal sub-5"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="5" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="6" class="cell goal sub-6"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="6" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="7" class="cell goal sub-7"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="7" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="4" data-cell="8" class="cell goal sub-8"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="4" data-cell="8" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div></div><div class="block" data-block="5" style="grid-area: 2 / 3;"><div data-block="5" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="4" class="cell goal sub-5"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="5" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="5" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="5" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="6" style="grid-area: 3 / 1;"><div data-block="6" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="4" class="cell goal sub-6"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="6" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="6" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="6" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="7" style="grid-area: 3 / 2;"><div data-block="7" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="4" class="cell goal sub-7"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="7" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="7" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="7" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div><div class="block" data-block="8" style="grid-area: 3 / 3;"><div data-block="8" data-cell="0" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="0" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="1" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="1" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="2" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="2" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="3" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="3" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="4" class="cell goal sub-8"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="4" data-ph="Sub-goal" role="textbox" aria-multiline="true"></div><button type="button" class="drill-btn" aria-label="Open this goal's 3x3 grid">⤢</button></div><div data-block="8" data-cell="5" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="5" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="6" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="6" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="7" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="7" data-ph="Action" role="textbox" aria-multiline="true"></div></div><div data-block="8" data-cell="8" class="cell"><div class="cell-text" contenteditable="false" spellcheck="false" data-block="8" data-cell="8" data-ph="Action" role="textbox" aria-multiline="true"></div></div></div></div>
+  </div>
+</div>
+<div class="settled-layer" id="settledLayer"></div>
+
+<div class="hint" id="hint">click any colored goal to zoom in and start writing — once zoomed, use the arrows on the frame's edges to pan to a neighboring grid</div>
+
+<script>
+(() => {
+'use strict';
+
+/* =========================================================
+   PARTICLE BACKDROP — a quiet constellation drifting behind the chart
+   ========================================================= */
+const canvas = document.getElementById('particles');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, particles = [];
+
+function resizeCanvas(){
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+function initParticles(){
+  const count = Math.min(90, Math.round((window.innerWidth * window.innerHeight) / 22000));
+  particles = Array.from({ length: count }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    vx: (Math.random() - 0.5) * 0.22,
+    vy: (Math.random() - 0.5) * 0.22,
+    r: Math.random() * 1.5 + 0.6
+  }));
+}
+window.addEventListener('resize', () => { resizeCanvas(); initParticles(); });
+resizeCanvas();
+initParticles();
+
+let mouseNX = 0, mouseNY = 0; // normalized cursor position, -0.5..0.5
+window.addEventListener('mousemove', (e) => {
+  mouseNX = (e.clientX / window.innerWidth) - 0.5;
+  mouseNY = (e.clientY / window.innerHeight) - 0.5;
+});
+
+let pCurX = 0, pCurY = 0; // smoothed particle-layer parallax
+function drawParticles(){
+  pCurX += (mouseNX - pCurX) * 0.04;
+  pCurY += (mouseNY - pCurY) * 0.04;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(pCurX * 34, pCurY * 34);
+
+  for (const p of particles){
+    p.x += p.vx; p.y += p.vy;
+    if (p.x < -20) p.x = W + 20; if (p.x > W + 20) p.x = -20;
+    if (p.y < -20) p.y = H + 20; if (p.y > H + 20) p.y = -20;
+  }
+  for (let i = 0; i < particles.length; i++){
+    for (let j = i + 1; j < particles.length; j++){
+      const a = particles[i], b = particles[j];
+      const dx = a.x - b.x, dy = a.y - b.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 130){
+        ctx.strokeStyle = `rgba(150,155,255,${(1 - d / 130) * 0.14})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    }
+  }
+  ctx.fillStyle = 'rgba(190,195,255,.55)';
+  for (const p of particles){
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  requestAnimationFrame(drawParticles);
+}
+requestAnimationFrame(drawParticles);
+
+/* =========================================================
+   CURSOR PARALLAX — the whole chart drifts gently toward the cursor
+   ========================================================= */
+const viewport = document.getElementById('viewport');
+let curX = 0, curY = 0;
+let parallaxDamp = 1; // eased down while a box is being typed into
+
+function parallaxLoop(){
+  curX += (mouseNX - curX) * 0.06;
+  curY += (mouseNY - curY) * 0.06;
+  const tx = curX * 18 * parallaxDamp;
+  const ty = curY * 14 * parallaxDamp;
+  const rx = -curY * 3 * parallaxDamp;
+  const ry = curX * 3 * parallaxDamp;
+  viewport.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotateX(${rx}deg) rotateY(${ry}deg)`;
+  requestAnimationFrame(parallaxLoop);
+}
+requestAnimationFrame(parallaxLoop);
+
+/* =========================================================
+   GRID — 9 blocks of 9 cells. Block 4 (center) holds the Main Goal
+   plus the 8 Sub-goals; each Sub-goal is mirrored as the center cell
+   of its own outer block, where its 8 Actions live.
+   ========================================================= */
+const stage = document.getElementById('stage');
+const SUB_CLASS = { 0:'sub-0', 1:'sub-1', 2:'sub-2', 3:'sub-3', 5:'sub-5', 6:'sub-6', 7:'sub-7', 8:'sub-8' };
+
+function getTarget(b, c){
+  return (b === 4 && c !== 4) ? c : b;
+}
+
+function buildGrid(){
+  stage.innerHTML = '';
+  for (let b = 0; b < 9; b++){
+    const blockEl = document.createElement('div');
+    blockEl.className = 'block';
+    blockEl.dataset.block = b;
+    blockEl.style.gridColumn = String((b % 3) + 1);
+    blockEl.style.gridRow = String(Math.floor(b / 3) + 1);
+
+    for (let c = 0; c < 9; c++){
+      const cellEl = document.createElement('div');
+      cellEl.dataset.block = b;
+      cellEl.dataset.cell = c;
+
+      let cls = 'cell';
+      let placeholder = 'Action';
+      if (b === 4){
+        cls += ' goal';
+        if (c === 4){ cls += ' main-goal'; placeholder = '✦ Main Goal'; }
+        else { cls += ' ' + SUB_CLASS[c]; placeholder = 'Sub-goal'; }
+      } else if (c === 4){
+        cls += ' goal ' + SUB_CLASS[b];
+        placeholder = 'Sub-goal';
+      }
+      cellEl.className = cls;
+
+      const txt = document.createElement('div');
+      txt.className = 'cell-text';
+      txt.contentEditable = 'false';
+      txt.spellcheck = false;
+      txt.dataset.block = b;
+      txt.dataset.cell = c;
+      txt.dataset.ph = placeholder;
+      txt.setAttribute('role', 'textbox');
+      txt.setAttribute('aria-multiline', 'true');
+      cellEl.appendChild(txt);
+
+      if (cellEl.classList.contains('goal')){
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'drill-btn';
+        btn.innerHTML = '⤢';
+        btn.setAttribute('aria-label', "Open this goal's 3x3 grid");
+        cellEl.appendChild(btn);
+      }
+      blockEl.appendChild(cellEl);
+    }
+    stage.appendChild(blockEl);
+  }
+}
+buildGrid();
+
+/* ---- mirror sync: block4's sub-goal cells <-> each block's own center cell ---- */
+function syncMirror(b, c, val){
+  let pb = null, pc = null;
+  if (b === 4 && c !== 4){ pb = c; pc = 4; }
+  else if (b !== 4 && c === 4){ pb = 4; pc = b; }
+  if (pb === null) return;
+  const partner = document.querySelector(`.cell[data-block="${pb}"][data-cell="${pc}"] .cell-text`);
+  if (partner && partner.innerText !== val) partner.innerText = val;
+}
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!t.classList || !t.classList.contains('cell-text')) return;
+  const b = +t.dataset.block, c = +t.dataset.cell;
+  syncMirror(b, c, t.innerText);
+  scheduleSave();
+});
+
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t.classList && t.classList.contains('cell-text') && e.key === 'Enter'){
+    e.preventDefault();
+    t.blur();
+  }
+});
+
+document.addEventListener('focusin', (e) => {
+  if (e.target.classList && e.target.classList.contains('cell-text')) parallaxDamp = 0.15;
+});
+document.addEventListener('focusout', (e) => {
+  if (e.target.classList && e.target.classList.contains('cell-text')) parallaxDamp = 1;
+});
+
+/* =========================================================
+   ZOOM / CAMERA — clicking a goal moves the stage so that its
+   3x3 block fills the frame; every other block blurs into the background.
+   ========================================================= */
+const state = { focus: null };
+const backBtn = document.getElementById('backBtn');
+const breadcrumb = document.getElementById('breadcrumb');
+const hint = document.getElementById('hint');
+
+function computeTransform(target){
+  if (target === null) return 'translate(0%,0%) scale(1)';
+  const row = Math.floor(target / 3), col = target % 3;
+  const cx = (col + 0.5) / 3, cy = (row + 0.5) / 3;
+  const tx = 3 * (0.5 - cx) * 100;
+  const ty = 3 * (0.5 - cy) * 100;
+  return `translate(${tx}%, ${ty}%) scale(3)`;
+}
+
+function setEditable(){
+  document.querySelectorAll('.cell-text').forEach((t) => {
+    const b = +t.dataset.block;
+    // Only editable once truly settled (not mid-flight) — keeps the DOM calm during
+    // the animation and avoids focusing tiny not-yet-scaled text on mobile browsers.
+    t.contentEditable = (settledBlockEl && b === state.focus) ? 'true' : 'false';
+  });
+}
+
+function applyBlur(){
+  stage.querySelectorAll('.block').forEach((bl) => {
+    const b = +bl.dataset.block;
+    bl.classList.remove('unfocused', 'focused');
+    if (state.focus === null) return;
+    bl.classList.add(b === state.focus ? 'focused' : 'unfocused');
+  });
+}
+
+/* ---- compass: pans to whichever adjacent block exists in the 3x3 super-grid ---- */
+const NAV_DIRS = {
+  n:  (r, c) => (r > 0) ? (r - 1) * 3 + c : null,
+  s:  (r, c) => (r < 2) ? (r + 1) * 3 + c : null,
+  w:  (r, c) => (c > 0) ? r * 3 + (c - 1) : null,
+  e:  (r, c) => (c < 2) ? r * 3 + (c + 1) : null,
+  nw: (r, c) => (r > 0 && c > 0) ? (r - 1) * 3 + (c - 1) : null,
+  ne: (r, c) => (r > 0 && c < 2) ? (r - 1) * 3 + (c + 1) : null,
+  sw: (r, c) => (r < 2 && c > 0) ? (r + 1) * 3 + (c - 1) : null,
+  se: (r, c) => (r < 2 && c < 2) ? (r + 1) * 3 + (c + 1) : null
+};
+const NAV_ARROWS = { n:'↑', s:'↓', w:'←', e:'→', nw:'↖', ne:'↗', sw:'↙', se:'↘' };
+const NAV_LABEL  = { n:'up', s:'down', w:'left', e:'right', nw:'upper-left', ne:'upper-right', sw:'lower-left', se:'lower-right' };
+
+const compassWrap = document.createElement('div');
+compassWrap.className = 'compass';
+const navButtons = {};
+Object.keys(NAV_ARROWS).forEach((dir) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'nav-btn nav-' + dir;
+  b.textContent = NAV_ARROWS[dir];
+  b.setAttribute('aria-label', 'Pan to the ' + NAV_LABEL[dir] + ' grid');
+  b.addEventListener('click', () => {
+    if (state.focus === null) return;
+    const row = Math.floor(state.focus / 3), col = state.focus % 3;
+    const t = NAV_DIRS[dir](row, col);
+    if (t !== null) focusBlock(t);
+  });
+  compassWrap.appendChild(b);
+  navButtons[dir] = b;
+});
+document.body.appendChild(compassWrap);
+
+function updateCompass(){
+  if (state.focus === null){
+    Object.values(navButtons).forEach((b) => b.classList.remove('show'));
+    return;
+  }
+  const row = Math.floor(state.focus / 3), col = state.focus % 3;
+  Object.keys(NAV_DIRS).forEach((dir) => {
+    const t = NAV_DIRS[dir](row, col);
+    navButtons[dir].classList.toggle('show', t !== null);
+  });
+}
+
+/* ---- settle/release: physically relocate the focused block in and out of
+   the untransformed overlay, so its text is never a scaled-up copy ---- */
+const settledLayer = document.getElementById('settledLayer');
+let settledBlockEl = null;
+
+function releaseSettledBlock(){
+  if (!settledBlockEl) return;
+  stage.appendChild(settledBlockEl); // explicit grid-column/row (set in buildGrid) puts it back exactly in place
+  settledBlockEl = null;
+}
+
+function settleFocusedBlock(){
+  if (state.focus === null) return;
+  const fb = document.querySelector(`.block[data-block="${state.focus}"]`);
+  if (!fb) return;
+  settledLayer.appendChild(fb);
+  settledBlockEl = fb;
+}
+
+function updateBreadcrumb(){
+  if (state.focus === null){ breadcrumb.classList.add('hidden'); return; }
+  breadcrumb.classList.remove('hidden');
+  const centerText = document.querySelector(`.cell[data-block="${state.focus}"][data-cell="4"] .cell-text`);
+  const label = (centerText && centerText.innerText.trim())
+    || (state.focus === 4 ? 'Main Goal' : 'Untitled sub-goal');
+  breadcrumb.textContent = (state.focus === 4 ? '✦ ' : '') + label;
+}
+
+function focusBlock(target){
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  releaseSettledBlock(); // put any previously-settled block back into the stage before the camera moves
+  state.focus = target;
+
+  stage.style.willChange = 'transform';
+  stage.style.transform = computeTransform(target);
+  stage.classList.toggle('zoomed', target !== null);
+  document.body.classList.toggle('zoomed', target !== null);
+
+  applyBlur();
+  setEditable();
+  updateBreadcrumb();
+  updateCompass();
+  backBtn.classList.toggle('hidden', target === null);
+  hint.classList.toggle('hidden', target !== null);
+}
+
+stage.addEventListener('transitionend', (e) => {
+  if (e.target !== stage || e.propertyName !== 'transform') return;
+  // Camera has arrived: hand off to the untransformed settled layer so the
+  // browser lays out and rasterizes this block's text at its true native size.
+  stage.style.willChange = 'auto';
+  settleFocusedBlock();
+  setEditable();
+});
+
+document.addEventListener('click', (e) => {
+  const drillBtn = e.target.closest('.drill-btn');
+  const cellEl = e.target.closest('.cell.goal');
+  if (!cellEl) return;
+  const b = +cellEl.dataset.block, c = +cellEl.dataset.cell;
+  const target = getTarget(b, c);
+
+  if (drillBtn){
+    e.preventDefault(); e.stopPropagation();
+    if (state.focus !== null && b !== state.focus) return; // background jump retired — use the compass instead
+    if (target !== state.focus) focusBlock(target);
+    return;
+  }
+  if (state.focus !== null && b === state.focus) return; // inside the focused block: let typing happen
+  if (target === state.focus) return;
+  focusBlock(target);
+});
+
+backBtn.addEventListener('click', () => focusBlock(null));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || state.focus === null) return;
+  const active = document.activeElement;
+  if (active && active.classList && active.classList.contains('cell-text')) return;
+  focusBlock(null);
+});
+
+focusBlock(null);
+
+/* =========================================================
+   STORAGE — automatic, tiered persistence. Tries Anthropic's artifact
+   storage first (persists across visits inside claude.ai), then falls
+   back to the browser's own localStorage (persists across reloads and
+   restarts when this file is downloaded, hosted on your own site, or
+   opened on its own — that's what makes this "not just sessional"
+   outside claude.ai too, and what makes each site that hosts this
+   page keep its own saved data automatically). An in-memory map is
+   the last resort, only if neither is available.
+
+   The claude.ai bridge (window.storage) is injected by whatever page
+   is embedding this artifact — it is not part of this file. If this
+   exact page was ever saved while that bridge happened to be present
+   and is later reopened outside claude.ai, window.storage can still
+   exist as an object shape with nothing real behind it, so a get()
+   call would just hang forever. "cloud" mode is therefore only
+   trusted once a real probe call actually answers within a short
+   timeout; otherwise this falls straight back to localStorage.
+   ========================================================= */
+const LS_PREFIX = 'harada-mandala:';
+const memoryStore = new Map();
+
+let hasLocalStorage = false;
+try {
+  const probe = '__harada_probe__';
+  window.localStorage.setItem(probe, '1');
+  window.localStorage.removeItem(probe);
+  hasLocalStorage = true;
+} catch (e) { hasLocalStorage = false; }
+
+// Safe default until (if) detectStorageMode() proves a real cloud bridge is listening.
+let storageMode = hasLocalStorage ? 'local' : 'memory';
+
+async function detectStorageMode(){
+  const structurallyPresent = !!(window.storage && typeof window.storage.get === 'function');
+  if (structurallyPresent){
+    try {
+      const probeCall = window.storage.get('__harada_cloud_probe__', false);
+      const timeout = new Promise((resolve) => setTimeout(() => resolve('__timeout__'), 1500));
+      // A resolve OR a genuine rejection both prove something real is on the other
+      // end; only silence (the timeout) means nobody actually answered the bridge.
+      const result = await Promise.race([probeCall.then(() => 'answered', () => 'answered'), timeout]);
+      if (result === 'answered'){ storageMode = 'cloud'; return; }
+    } catch (e) { /* fall through to the local/memory default already set above */ }
+  }
+}
+
+// File System Access API: where supported (Chromium desktop browsers), this lets Save
+// write straight back to the same file on disk after the first pick — no repeated
+// "Save As" dialog, and it's what makes true background autosave-to-disk possible below.
+const hasFSAccess = typeof window.showSaveFilePicker === 'function';
+let fileHandle = null;
+
+function updateSaveBadge(){
+  const badge = document.getElementById('storageBadge');
+  if (fileHandle){
+    badge.textContent = 'autosaving to ' + (fileHandle.name || 'file');
+    badge.classList.add('badge-ok');
+    badge.classList.remove('hidden');
+  } else if (storageMode === 'cloud'){
+    badge.classList.add('hidden');
+  } else if (storageMode === 'local'){
+    badge.textContent = 'auto-saved in this browser';
+    badge.classList.add('badge-ok');
+    badge.classList.remove('hidden');
+  } else {
+    badge.textContent = 'not saved — storage blocked';
+    badge.classList.remove('badge-ok');
+    badge.classList.remove('hidden');
+  }
+}
+
+async function sGet(key){
+  if (storageMode === 'cloud'){
+    try { const r = await window.storage.get(key, false); return r ? JSON.parse(r.value) : null; }
+    catch (e) { return null; }
+  }
+  if (storageMode === 'local'){
+    try { const v = window.localStorage.getItem(LS_PREFIX + key); return v ? JSON.parse(v) : null; }
+    catch (e) { return null; }
+  }
+  return memoryStore.has(key) ? JSON.parse(memoryStore.get(key)) : null;
+}
+async function sSet(key, val){
+  const str = JSON.stringify(val);
+  if (storageMode === 'cloud'){
+    try { await window.storage.set(key, str, false); return true; }
+    catch (e) { console.warn('save failed', e); return false; }
+  }
+  if (storageMode === 'local'){
+    try { window.localStorage.setItem(LS_PREFIX + key, str); return true; }
+    catch (e) { console.warn('save failed', e); return false; }
+  }
+  memoryStore.set(key, str);
+  return true;
+}
+async function sDelete(key){
+  if (storageMode === 'cloud'){ try { await window.storage.delete(key, false); } catch (e) {} }
+  else if (storageMode === 'local'){ try { window.localStorage.removeItem(LS_PREFIX + key); } catch (e) {} }
+  memoryStore.delete(key);
+}
+
+/* =========================================================
+   CONFIRM/ALERT MODAL — a themed replacement for native confirm()/alert()
+   ========================================================= */
+function showConfirm(opts){
+  const message = opts.message || '';
+  const subtext = opts.subtext || '';
+  const okLabel = opts.okLabel || 'OK';
+  const danger = opts.danger !== false;
+  const hideCancel = !!opts.hideCancel;
+
+  return new Promise((resolve) => {
+    const backdrop = document.getElementById('confirmBackdrop');
+    const textEl = document.getElementById('confirmText');
+    const subEl = document.getElementById('confirmSubtext');
+    const okBtn = document.getElementById('confirmOkBtn');
+    const cancelBtn = document.getElementById('confirmCancelBtn');
+
+    textEl.textContent = message;
+    subEl.textContent = subtext;
+    subEl.classList.toggle('hidden', !subtext);
+    okBtn.textContent = okLabel;
+    okBtn.classList.toggle('modal-btn-danger', danger);
+    cancelBtn.classList.toggle('hidden', hideCancel);
+    backdrop.classList.remove('hidden');
+    (hideCancel ? okBtn : cancelBtn).focus();
+
+    function cleanup(result){
+      backdrop.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      backdrop.removeEventListener('click', onBackdropClick);
+      document.removeEventListener('keydown', onKeydown, true);
+      resolve(result);
+    }
+    function onOk(){ cleanup(true); }
+    function onCancel(){ cleanup(false); }
+    function onBackdropClick(e){ if (e.target === backdrop) cleanup(false); }
+    function onKeydown(e){
+      if (e.key === 'Escape'){ e.stopImmediatePropagation(); cleanup(false); }
+      if (e.key === 'Enter'){ e.stopImmediatePropagation(); cleanup(true); }
+    }
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    backdrop.addEventListener('click', onBackdropClick);
+    document.addEventListener('keydown', onKeydown, true);
+  });
+}
+function showAlert(message, subtext){
+  return showConfirm({ message, subtext, okLabel: 'OK', danger: false, hideCancel: true });
+}
+
+/* =========================================================
+   CHARTS — index of {id,name}; each chart's 81 cells stored flat.
+   ========================================================= */
+let chartIndex = [];
+let currentId = null;
+let saveTimer = null;
+
+function uid(){ return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+function readGridData(){
+  const data = {};
+  document.querySelectorAll('.cell-text').forEach((t) => {
+    const v = t.innerText.trim();
+    if (v) data[t.dataset.block + '-' + t.dataset.cell] = v;
+  });
+  return data;
+}
+function writeGridData(data){
+  document.querySelectorAll('.cell-text').forEach((t) => {
+    const key = t.dataset.block + '-' + t.dataset.cell;
+    t.innerText = (data && data[key]) ? data[key] : '';
+  });
+}
+
+function scheduleSave(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveCurrentChart, 700);
+}
+async function saveCurrentChart(){
+  if (!currentId) return;
+  await sSet('chart:' + currentId, readGridData());
+  if (fileHandle){
+    // a real file is linked (via a prior Save or Load-from-picker) — keep it in sync
+    // silently in the background, so closing the file never loses anything unsaved
+    try { await writeToHandle(fileHandle, await buildSaveHtml()); }
+    catch (e) { fileHandle = null; updateSaveBadge(); } // link went stale — fall back to storage-only
+  }
+  flashSaved();
+}
+let flashTimer = null;
+function flashSaved(){
+  const el = document.getElementById('savedFlash');
+  el.classList.add('show');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.classList.remove('show'), 900);
+}
+
+function readEmbeddedData(){
+  try {
+    const el = document.getElementById('harada-save-data');
+    if (!el) return null;
+    const parsed = JSON.parse(el.textContent || '{}');
+    if (!parsed || !Array.isArray(parsed.chartIndex) || parsed.chartIndex.length === 0) return null;
+    return parsed;
+  } catch (e) { return null; }
+}
+
+async function adoptState(data){
+  chartIndex = data.chartIndex;
+  const charts = data.charts || {};
+  for (const id of Object.keys(charts)) await sSet('chart:' + id, charts[id]);
+  await sSet('chart-index', chartIndex);
+}
+
+async function loadChartIndex(){
+  // A file saved with the "Save" button carries its data right in the page —
+  // opening it directly (no server, no storage) restores everything from the file alone.
+  const embedded = readEmbeddedData();
+  if (embedded){ await adoptState(embedded); return; }
+
+  chartIndex = (await sGet('chart-index')) || [];
+  if (chartIndex.length === 0){
+    const id = uid();
+    chartIndex = [{ id, name: 'My First Chart' }];
+    await sSet('chart-index', chartIndex);
+    await sSet('chart:' + id, {});
+  }
+}
+
+/* ---- save-to-file / load-from-file: the portable, storage-independent path ---- */
+async function collectFullState(){
+  if (currentId) await sSet('chart:' + currentId, readGridData()); // capture the live, unsaved-to-timer edit too
+  const charts = {};
+  for (const item of chartIndex) charts[item.id] = (await sGet('chart:' + item.id)) || {};
+  return { chartIndex, charts, savedAt: new Date().toISOString() };
+}
+
+async function buildSaveHtml(){
+  const state = await collectFullState();
+  const dataEl = document.getElementById('harada-save-data');
+  if (dataEl){
+    // a cell containing a literal "</script" would otherwise prematurely close this
+    // tag when the saved file is re-parsed as HTML — escape it so the JSON stays intact
+    // ("\/" is a valid JSON escape for "/", so this round-trips correctly through JSON.parse).
+    // A replacer function (not a fixed string) keeps whatever casing the user typed.
+    dataEl.textContent = JSON.stringify(state).replace(/<\/script/gi, (m) => '<\\/' + m.slice(2));
+  }
+  return '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+}
+
+async function writeToHandle(handle, html){
+  if (handle.queryPermission){
+    let perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') throw new Error('write permission not granted');
+  }
+  const writable = await handle.createWritable();
+  await writable.write(html);
+  await writable.close();
+}
+
+function downloadHtml(html){
+  const blob = new Blob([html], { type: 'text/html' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `harada-mandala-chart-${stamp}.html`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// The FIRST save on a browser that supports it asks once where to save (like Word's
+// first Ctrl+S). Every save after that — this button, Ctrl/Cmd+S, or the silent
+// autosave in saveCurrentChart() — writes straight back to that same file, no dialog.
+async function saveToFile(){
+  if (hasFSAccess){
+    if (!fileHandle){
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: 'harada-mandala-chart.html',
+          types: [{ description: 'Harada Mandala Chart', accept: { 'text/html': ['.html'] } }]
+        });
+        updateSaveBadge();
+      } catch (e) {
+        return; // user dismissed the picker — respect that, don't force a download instead
+      }
+    }
+    try {
+      await writeToHandle(fileHandle, await buildSaveHtml());
+      flashSaved();
+      return;
+    } catch (e) {
+      fileHandle = null; updateSaveBadge(); // fall through to a plain download this one time
+    }
+  }
+  downloadHtml(await buildSaveHtml());
+  flashSaved();
+}
+
+async function loadFromFile(file){
+  const text = await file.text();
+  const match = text.match(/<script type="application\/json" id="harada-save-data">([\s\S]*?)<\/script>/);
+  let data = null;
+  if (match){ try { data = JSON.parse(match[1]); } catch (e) { data = null; } }
+  if (!data || !Array.isArray(data.chartIndex) || data.chartIndex.length === 0){
+    await showAlert("Couldn't read that file.", 'Pick a chart file previously saved with the Save button.');
+    return false;
+  }
+  const ok = await showConfirm({
+    message: 'Replace your currently open charts?',
+    subtext: 'Loading this file will overwrite the charts open right now — save first if you want to keep them.',
+    okLabel: 'Load',
+    danger: true
+  });
+  if (!ok) return false;
+  await adoptState(data);
+  await switchChart(chartIndex[0].id);
+  return true;
+}
+
+// Where supported, opening through the native file picker hands back a handle we can
+// keep — so after loading a save, Ctrl/Cmd+S (and background autosave) writes straight
+// back to that exact file, same as if you'd started this session by saving it.
+async function loadFromFilePicker(){
+  if (!hasFSAccess){ loadFileInput.click(); return; }
+  let handle;
+  try {
+    [handle] = await window.showOpenFilePicker({
+      types: [{ description: 'Harada Mandala Chart', accept: { 'text/html': ['.html'] } }]
+    });
+  } catch (e) { return; } // user dismissed the picker
+  const file = await handle.getFile();
+  const loaded = await loadFromFile(file);
+  if (loaded){ fileHandle = handle; updateSaveBadge(); }
+}
+
+async function switchChart(id){
+  currentId = id;
+  const data = (await sGet('chart:' + id)) || {};
+  writeGridData(data);
+  focusBlock(null);
+  renderTabs();
+}
+
+function renderTabs(){
+  const wrap = document.getElementById('tabs');
+  wrap.innerHTML = '';
+  chartIndex.forEach((item) => {
+    const tab = document.createElement('div');
+    tab.className = 'tab' + (item.id === currentId ? ' active' : '');
+
+    const label = document.createElement('span');
+    label.className = 'tab-label';
+    label.textContent = item.name;
+    label.title = 'Double-click to rename';
+    label.addEventListener('dblclick', (e) => { e.stopPropagation(); renameTab(item, label); });
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'tab-close';
+    close.innerHTML = '×';
+    close.title = 'Delete chart';
+    close.addEventListener('click', (e) => { e.stopPropagation(); deleteChart(item.id); });
+
+    tab.appendChild(label);
+    tab.appendChild(close);
+    tab.addEventListener('click', () => { if (item.id !== currentId) switchChart(item.id); });
+    wrap.appendChild(tab);
+  });
+}
+
+function renameTab(item, labelEl){
+  const input = document.createElement('input');
+  input.className = 'tab-rename-input';
+  input.value = item.name;
+  labelEl.replaceWith(input);
+  input.focus(); input.select();
+
+  function commit(){
+    item.name = input.value.trim() || item.name;
+    sSet('chart-index', chartIndex);
+    renderTabs();
+  }
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape'){ input.value = item.name; input.blur(); }
+  });
+  input.addEventListener('blur', commit);
+}
+
+async function newChart(){
+  const id = uid();
+  const name = 'Chart ' + (chartIndex.length + 1);
+  chartIndex.push({ id, name });
+  await sSet('chart-index', chartIndex);
+  await sSet('chart:' + id, {});
+  await switchChart(id);
+}
+
+async function deleteChart(id){
+  const item = chartIndex.find((c) => c.id === id);
+  const name = item ? item.name : 'this chart';
+  if (chartIndex.length <= 1){
+    await showAlert('You need at least one chart.', `Create a new one before deleting "${name}".`);
+    return;
+  }
+  const ok = await showConfirm({
+    message: `Are you sure you want to delete "${name}"?`,
+    subtext: "This can't be undone.",
+    okLabel: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
+  chartIndex = chartIndex.filter((c) => c.id !== id);
+  await sSet('chart-index', chartIndex);
+  await sDelete('chart:' + id);
+  if (currentId === id) await switchChart(chartIndex[0].id);
+  else renderTabs();
+}
+
+document.getElementById('newChartBtn').addEventListener('click', newChart);
+document.getElementById('saveFileBtn').addEventListener('click', saveToFile);
+
+const loadFileInput = document.getElementById('loadFileInput');
+document.getElementById('loadFileBtn').addEventListener('click', loadFromFilePicker);
+loadFileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  loadFileInput.value = ''; // reset so picking the same file again still fires 'change'
+  if (file) loadFromFile(file);
+});
+
+document.addEventListener('keydown', (e) => {
+  const isSaveCombo = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S');
+  if (!isSaveCombo) return;
+  e.preventDefault(); // stop the browser's own "Save Page As" dialog
+  saveToFile();
+});
+
+(async function init(){
+  await detectStorageMode();
+  updateSaveBadge();
+  await loadChartIndex();
+  await switchChart(chartIndex[0].id);
+})();
+
+})();
+</script><div class="compass"><button type="button" class="nav-btn nav-n" aria-label="Pan to the up grid">↑</button><button type="button" class="nav-btn nav-s" aria-label="Pan to the down grid">↓</button><button type="button" class="nav-btn nav-w" aria-label="Pan to the left grid">←</button><button type="button" class="nav-btn nav-e" aria-label="Pan to the right grid">→</button><button type="button" class="nav-btn nav-nw" aria-label="Pan to the upper-left grid">↖</button><button type="button" class="nav-btn nav-ne" aria-label="Pan to the upper-right grid">↗</button><button type="button" class="nav-btn nav-sw" aria-label="Pan to the lower-left grid">↙</button><button type="button" class="nav-btn nav-se" aria-label="Pan to the lower-right grid">↘</button></div>
+
+
+</body></html>
